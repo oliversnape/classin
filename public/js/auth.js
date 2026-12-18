@@ -63,6 +63,30 @@ async function logoutUser() {
   window.location.href = '/login.html';
 }
 
+let notifPollTimer = null;
+
+async function refreshNotificationBadge() {
+  const badge = document.getElementById('notif-badge');
+  if (!badge || !getStoredToken()) return;
+
+  try {
+    const res = await apiFetch('/notifications');
+    if (!res.ok) return;
+    const data = await res.json();
+    const count = Number(data.unreadCount || 0);
+    badge.textContent = count > 0 ? String(count) : '0';
+    badge.classList.toggle('has-unread', count > 0);
+  } catch {
+    // Ignore transient polling failures
+  }
+}
+
+function startNotificationPolling() {
+  if (notifPollTimer) return;
+  refreshNotificationBadge();
+  notifPollTimer = setInterval(refreshNotificationBadge, 5000);
+}
+
 function renderTopBar(user, activePage) {
   const header = document.getElementById('topbar');
   if (!header) return;
@@ -73,7 +97,6 @@ function renderTopBar(user, activePage) {
     if (user.role === 'student' || user.role === 'cr') {
       navItems.push({ href: '/dashboard.html', label: 'Dashboard', key: 'dashboard' });
     }
-    navItems.push({ href: '/notifications.html', label: 'Notifications', key: 'notifications' });
   }
 
   const navHtml = navItems
@@ -83,8 +106,19 @@ function renderTopBar(user, activePage) {
     )
     .join('');
 
+  const bellHtml = user
+    ? `
+      <a href="/notifications.html" class="bell-link ${activePage === 'notifications' ? 'active' : ''}" title="Notifications">
+        <span aria-hidden="true">&#128276;</span>
+        <span>Alerts</span>
+        <span id="notif-badge" class="notif-badge">0</span>
+      </a>
+    `
+    : '';
+
   const rightHtml = user
     ? `
+      ${bellHtml}
       <span class="user-pill" id="logged-in-user">
         ${escapeHtml(user.name)} <span class="role-tag">${escapeHtml(user.role)}</span>
       </span>
@@ -103,6 +137,10 @@ function renderTopBar(user, activePage) {
   const logoutBtn = document.getElementById('logout-btn');
   if (logoutBtn) {
     logoutBtn.addEventListener('click', logoutUser);
+  }
+
+  if (user) {
+    startNotificationPolling();
   }
 }
 

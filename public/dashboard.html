@@ -9,19 +9,44 @@
 <body>
   <header id="topbar" class="topbar"></header>
   <main class="container">
-    <section class="card">
-      <h1>Student Dashboard</h1>
-      <p class="subtitle" id="page-status">Loading Kanban board...</p>
+    <div class="page-header">
+      <div>
+        <h1>Student Dashboard</h1>
+        <p class="subtitle">Track your course events across Upcoming, Preparing, and Done.</p>
+      </div>
+      <a href="/courses.html" class="btn btn-secondary">Browse Courses</a>
+    </div>
+
+    <div id="dashboard-error" class="error-box hidden" role="alert"></div>
+
+    <section id="kanban-board" class="kanban-board">
+      <div class="kanban-col" data-status="upcoming">
+        <div class="kanban-col-header">
+          <h2>Upcoming</h2>
+          <span class="kanban-count" id="count-upcoming">0</span>
+        </div>
+        <div class="kanban-cards" id="col-upcoming"></div>
+      </div>
+
+      <div class="kanban-col" data-status="preparing">
+        <div class="kanban-col-header">
+          <h2>Preparing</h2>
+          <span class="kanban-count" id="count-preparing">0</span>
+        </div>
+        <div class="kanban-cards" id="col-preparing"></div>
+      </div>
+
+      <div class="kanban-col" data-status="done">
+        <div class="kanban-col-header">
+          <h2>Done</h2>
+          <span class="kanban-count" id="count-done">0</span>
+        </div>
+        <div class="kanban-cards" id="col-done"></div>
+      </div>
     </section>
   </main>
+
   <script src="/js/auth.js"></script>
-  <script>
-    document.addEventListener('DOMContentLoaded', async () => {
-      const user = await initProtectedPage('dashboard');
-      if (!user) return;
-      document.getElementById('page-status').textContent =
-        `Signed in as ${user.name} (${user.role}). Kanban board will be added in Chunk 3.`;
-    });
-  </script>
+  <script src="/js/dashboard.js"></script>
 </body>
 </html>

@@ -9,19 +9,18 @@
 <body>
   <header id="topbar" class="topbar"></header>
   <main class="container">
-    <section class="card">
-      <h1>Notifications</h1>
-      <p class="subtitle" id="page-status">Loading notifications...</p>
-    </section>
+    <div class="page-header">
+      <div>
+        <h1>Notifications</h1>
+        <p class="subtitle">Updates on new, changed, and cancelled course events.</p>
+      </div>
+    </div>
+
+    <div id="notifications-error" class="error-box hidden" role="alert"></div>
+    <div id="notifications-list" class="notif-list"></div>
   </main>
+
   <script src="/js/auth.js"></script>
-  <script>
-    document.addEventListener('DOMContentLoaded', async () => {
-      const user = await initProtectedPage('notifications');
-      if (!user) return;
-      document.getElementById('page-status').textContent =
-        `Signed in as ${user.name} (${user.role}). Notifications will be added in Chunk 3.`;
-    });
-  </script>
+  <script src="/js/notifications.js"></script>
 </body>
 </html>

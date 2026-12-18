@@ -302,8 +302,308 @@ app.post('/announcements', requireAuth, requireRole('teacher', 'cr'), (req, res)
   });
 });
 
+/**
+ * Return all student and CR user IDs enrolled in the given course.
+ */
+function getEnrolledStudentIds(courseId) {
+  return db
+    .prepare(`
+      SELECT u.id
+      FROM users u
+      JOIN enrollments e ON e.user_id = u.id
+      WHERE e.course_id = ? AND u.role IN ('student', 'cr')
+    `)
+    .all(courseId)
+    .map((r) => r.id);
+}
+
+/**
+ * Create a notification row for every enrolled student and CR in the course.
+ */
+function notifyCourseStudents(courseId, eventId, message) {
+  const studentIds = getEnrolledStudentIds(courseId);
+  const insertNotif = db.prepare(
+    'INSERT INTO notifications (user_id, event_id, message, is_read) VALUES (?, ?, ?, 0)'
+  );
+  for (const studentId of studentIds) {
+    insertNotif.run(studentId, eventId, message);
+  }
+}
+
+/**
+ * Merge comma-separated links without duplicating URLs.
+ */
+function mergeLinks(existingLinks, incomingLinks) {
+  const items = [];
+  for (const src of [existingLinks, incomingLinks]) {
+    if (!src) continue;
+    for (const part of String(src).split(',')) {
+      const trimmed = part.trim();
+      if (trimmed && !items.includes(trimmed)) {
+        items.push(trimmed);
+      }
+    }
+  }
+  return items.join(', ');
+}
+
+// POST /events - publish a reviewed event, create student_events and notifications
+app.post('/events', requireAuth, requireRole('teacher', 'cr'), (req, res) => {
+  const courseId = Number(req.body.course_id || req.body.courseId);
+  const announcementId = req.body.announcement_id ? Number(req.body.announcement_id) : null;
+  const type = typeof req.body.type === 'string' && req.body.type.trim() ? req.body.type.trim() : 'Resource';
+  const title = typeof req.body.title === 'string' ? req.body.title.trim() : '';
+  const date = typeof req.body.date === 'string' ? req.body.date.trim() : '';
+  const time = typeof req.body.time === 'string' ? req.body.time.trim() : '';
+  const syllabus = typeof req.body.syllabus === 'string' ? req.body.syllabus.trim() : '';
+  const links = typeof req.body.links === 'string' ? req.body.links.trim() : '';
+
+  if (!Number.isInteger(courseId) || courseId <= 0) {
+    return res.status(400).json({ error: 'A valid course_id is required.' });
+  }
+  if (!title || !date) {
+    return res.status(400).json({ error: 'Title and date are required.' });
+  }
+
+  const access = canAccessCourse(req.user, courseId);
+  if (access.error) {
+    return res.status(access.status).json({ error: access.error });
+  }
+
+  // If this is a link-only Resource post matching an existing event chapter, attach link instead of creating duplicate
+  if (type === 'Resource' && links) {
+    const chapterMatch = (syllabus || title).match(/\bchapter\s+(\d+)\b/i);
+    if (chapterMatch) {
+      const chapterRegex = new RegExp(`\\bchapter\\b[^.]*\\b${chapterMatch[1]}\\b`, 'i');
+      const existingEvents = db
+        .prepare("SELECT * FROM events WHERE course_id = ? AND status = 'active'")
+        .all(courseId);
+      const target = existingEvents.find((ev) => ev.syllabus && chapterRegex.test(ev.syllabus));
+      if (target) {
+        const mergedLinks = mergeLinks(target.links, links);
+        db.prepare('UPDATE events SET links = ? WHERE id = ?').run(mergedLinks, target.id);
+        const updated = db.prepare('SELECT * FROM events WHERE id = ?').get(target.id);
+        notifyCourseStudents(
+          courseId,
+          target.id,
+          `${access.course.code}: Resource link added to ${target.title} (${links}).`
+        );
+        return res.json({
+          event: updated,
+          message: `Link attached to ${target.title} and students notified.`
+        });
+      }
+    }
+  }
+
+  const info = db
+    .prepare(`
+      INSERT INTO events (course_id, announcement_id, type, title, date, time, syllabus, links, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active')
+    `)
+    .run(courseId, announcementId, type, title, date, time, syllabus, links);
+
+  const eventId = Number(info.lastInsertRowid);
+  const event = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
+
+  const studentIds = getEnrolledStudentIds(courseId);
+  const insertStudentEvent = db.prepare(
+    "INSERT OR IGNORE INTO student_events (user_id, event_id, status) VALUES (?, ?, 'upcoming')"
+  );
+  for (const studentId of studentIds) {
+    insertStudentEvent.run(studentId, eventId);
+  }
+
+  const timePart = time ? ` at ${time}` : '';
+  notifyCourseStudents(
+    courseId,
+    eventId,
+    `${access.course.code}: New ${type} "${title}" scheduled for ${date}${timePart}.`
+  );
+
+  res.status(201).json({
+    event,
+    message: `Published "${title}" to all enrolled students.`
+  });
+});
+
+// PUT /events/:id - update an existing event and notify enrolled students of what changed
+app.put('/events/:id', requireAuth, requireRole('teacher', 'cr'), (req, res) => {
+  const eventId = Number(req.params.id);
+  if (!Number.isInteger(eventId) || eventId <= 0) {
+    return res.status(400).json({ error: 'Invalid event ID.' });
+  }
+
+  const existing = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
+  if (!existing) {
+    return res.status(404).json({ error: 'Event not found.' });
+  }
+
+  const access = canAccessCourse(req.user, existing.course_id);
+  if (access.error) {
+    return res.status(access.status).json({ error: access.error });
+  }
+
+  const type = typeof req.body.type === 'string' && req.body.type.trim() ? req.body.type.trim() : existing.type;
+  const title = typeof req.body.title === 'string' ? req.body.title.trim() : existing.title;
+  const date = typeof req.body.date === 'string' ? req.body.date.trim() : existing.date;
+  const time = typeof req.body.time === 'string' ? req.body.time.trim() : existing.time;
+  const syllabus = typeof req.body.syllabus === 'string' ? req.body.syllabus.trim() : existing.syllabus;
+  const links = typeof req.body.links === 'string' ? mergeLinks(existing.links, req.body.links.trim()) : existing.links;
+
+  if (!title || !date) {
+    return res.status(400).json({ error: 'Title and date are required.' });
+  }
+
+  const changes = [];
+  if (title !== existing.title) {
+    changes.push(`title changed from ${existing.title} to ${title}`);
+  }
+  if (date !== existing.date) {
+    changes.push(`date changed from ${existing.date} to ${date}`);
+  }
+  if (time !== existing.time) {
+    changes.push(`time changed from ${existing.time || 'unscheduled'} to ${time || 'unscheduled'}`);
+  }
+  if (syllabus !== existing.syllabus) {
+    changes.push('syllabus updated');
+  }
+  if (links !== existing.links) {
+    changes.push(`link added (${links})`);
+  }
+
+  db.prepare(`
+    UPDATE events
+    SET type = ?, title = ?, date = ?, time = ?, syllabus = ?, links = ?
+    WHERE id = ?
+  `).run(type, title, date, time, syllabus, links, eventId);
+
+  const updated = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
+  const summary = changes.length > 0 ? changes.join('; ') : 'details updated';
+  notifyCourseStudents(
+    existing.course_id,
+    eventId,
+    `${access.course.code}: ${updated.title} updated — ${summary}.`
+  );
+
+  res.json({
+    event: updated,
+    message: `Updated "${updated.title}" and notified students.`
+  });
+});
+
+// DELETE /events/:id - mark event cancelled and notify enrolled students
+app.delete('/events/:id', requireAuth, requireRole('teacher', 'cr'), (req, res) => {
+  const eventId = Number(req.params.id);
+  if (!Number.isInteger(eventId) || eventId <= 0) {
+    return res.status(400).json({ error: 'Invalid event ID.' });
+  }
+
+  const existing = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
+  if (!existing) {
+    return res.status(404).json({ error: 'Event not found.' });
+  }
+
+  const access = canAccessCourse(req.user, existing.course_id);
+  if (access.error) {
+    return res.status(access.status).json({ error: access.error });
+  }
+
+  db.prepare("UPDATE events SET status = 'cancelled' WHERE id = ?").run(eventId);
+  const cancelled = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
+
+  notifyCourseStudents(
+    existing.course_id,
+    eventId,
+    `${access.course.code}: ${existing.title} (${existing.date}) has been cancelled.`
+  );
+
+  res.json({
+    event: cancelled,
+    message: `Cancelled "${existing.title}" and notified students.`
+  });
+});
+
+// GET /events - student's events with per-student Kanban board status
 app.get('/events', requireAuth, requireRole('student', 'cr'), (req, res) => {
-  res.json({ events: [] });
+  const events = db.prepare(`
+    SELECT e.id, e.course_id, e.announcement_id, e.type, e.title, e.date, e.time,
+           e.syllabus, e.links, e.status AS event_status,
+           se.status AS board_status,
+           c.code AS course_code, c.name AS course_name
+    FROM student_events se
+    JOIN events e ON e.id = se.event_id
+    JOIN courses c ON c.id = e.course_id
+    WHERE se.user_id = ?
+    ORDER BY e.id DESC
+  `).all(req.user.id);
+
+  res.json({ events });
+});
+
+// PUT /student-events/:id - move a card between upcoming, preparing, and done
+app.put('/student-events/:id', requireAuth, requireRole('student', 'cr'), (req, res) => {
+  const eventId = Number(req.params.id);
+  const status = typeof req.body.status === 'string' ? req.body.status.trim() : '';
+
+  if (!Number.isInteger(eventId) || eventId <= 0) {
+    return res.status(400).json({ error: 'Invalid event ID.' });
+  }
+  if (!['upcoming', 'preparing', 'done'].includes(status)) {
+    return res.status(400).json({ error: 'Status must be upcoming, preparing, or done.' });
+  }
+
+  const existing = db
+    .prepare('SELECT * FROM student_events WHERE user_id = ? AND event_id = ?')
+    .get(req.user.id, eventId);
+  if (!existing) {
+    return res.status(404).json({ error: 'Student event not found.' });
+  }
+
+  db.prepare('UPDATE student_events SET status = ? WHERE user_id = ? AND event_id = ?')
+    .run(status, req.user.id, eventId);
+
+  res.json({ user_id: req.user.id, event_id: eventId, status });
+});
+
+// GET /notifications - list notifications and unread count for logged-in user
+app.get('/notifications', requireAuth, (req, res) => {
+  const notifications = db.prepare(`
+    SELECT n.id, n.user_id, n.event_id, n.message, n.is_read, n.created_at,
+           e.title AS event_title, e.status AS event_status, e.course_id
+    FROM notifications n
+    LEFT JOIN events e ON e.id = n.event_id
+    WHERE n.user_id = ?
+    ORDER BY n.id DESC
+  `).all(req.user.id);
+
+  const unreadCount = notifications.filter((n) => n.is_read === 0).length;
+  res.json({ notifications, unreadCount });
+});
+
+// PUT /notifications/:id - mark a single notification as read
+app.put('/notifications/:id', requireAuth, (req, res) => {
+  const notifId = Number(req.params.id);
+  if (!Number.isInteger(notifId) || notifId <= 0) {
+    return res.status(400).json({ error: 'Invalid notification ID.' });
+  }
+
+  const existing = db
+    .prepare('SELECT * FROM notifications WHERE id = ? AND user_id = ?')
+    .get(notifId, req.user.id);
+  if (!existing) {
+    return res.status(404).json({ error: 'Notification not found.' });
+  }
+
+  db.prepare('UPDATE notifications SET is_read = 1 WHERE id = ? AND user_id = ?')
+    .run(notifId, req.user.id);
+
+  const updated = db.prepare('SELECT * FROM notifications WHERE id = ?').get(notifId);
+  const unreadRow = db
+    .prepare('SELECT COUNT(*) AS cnt FROM notifications WHERE user_id = ? AND is_read = 0')
+    .get(req.user.id);
+
+  res.json({ notification: updated, unreadCount: unreadRow.cnt });
 });
 
 if (require.main === module) {
