@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const express = require('express');
 const bcrypt = require('bcryptjs');
 const { db } = require('./db');
+const { parseAnnouncement } = require('./parser');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -169,16 +170,23 @@ app.get('/me', requireAuth, (req, res) => {
   res.json({ user: req.user });
 });
 
-// Basic role-checked endpoint stubs for Chunk 1 verification (expanded in Chunks 2 & 3)
+// GET /courses - teachers see courses they teach; CR and students see enrolled courses
 app.get('/courses', requireAuth, (req, res) => {
   let courses;
   if (req.user.role === 'teacher') {
-    courses = db.prepare('SELECT id, code, name, teacher_id FROM courses WHERE teacher_id = ? ORDER BY id').all(req.user.id);
+    courses = db.prepare(`
+      SELECT c.id, c.code, c.name, c.teacher_id, u.name AS teacher_name
+      FROM courses c
+      JOIN users u ON u.id = c.teacher_id
+      WHERE c.teacher_id = ?
+      ORDER BY c.id
+    `).all(req.user.id);
   } else {
     courses = db.prepare(`
-      SELECT c.id, c.code, c.name, c.teacher_id
+      SELECT c.id, c.code, c.name, c.teacher_id, u.name AS teacher_name
       FROM courses c
       JOIN enrollments e ON e.course_id = c.id
+      JOIN users u ON u.id = c.teacher_id
       WHERE e.user_id = ?
       ORDER BY c.id
     `).all(req.user.id);
@@ -186,12 +194,116 @@ app.get('/courses', requireAuth, (req, res) => {
   res.json({ courses });
 });
 
-app.get('/events', requireAuth, requireRole('student', 'cr'), (req, res) => {
-  res.json({ events: [] });
+/**
+ * Verify whether the current user teaches or is enrolled in the given course.
+ */
+function canAccessCourse(user, courseId) {
+  const course = db
+    .prepare(`
+      SELECT c.id, c.code, c.name, c.teacher_id, u.name AS teacher_name
+      FROM courses c
+      JOIN users u ON u.id = c.teacher_id
+      WHERE c.id = ?
+    `)
+    .get(courseId);
+
+  if (!course) {
+    return { status: 404, error: 'Course not found.' };
+  }
+
+  if (user.role === 'teacher') {
+    if (course.teacher_id !== user.id) {
+      return { status: 403, error: 'Forbidden: you do not teach this course.' };
+    }
+    return { course };
+  }
+
+  const enrolled = db
+    .prepare('SELECT 1 FROM enrollments WHERE user_id = ? AND course_id = ?')
+    .get(user.id, courseId);
+  if (!enrolled) {
+    return { status: 403, error: 'Forbidden: you are not enrolled in this course.' };
+  }
+  return { course };
+}
+
+// GET /courses/:id/announcements - announcement feed for a course channel
+app.get('/courses/:id/announcements', requireAuth, (req, res) => {
+  const courseId = Number(req.params.id);
+  if (!Number.isInteger(courseId) || courseId <= 0) {
+    return res.status(400).json({ error: 'Invalid course ID.' });
+  }
+
+  const access = canAccessCourse(req.user, courseId);
+  if (access.error) {
+    return res.status(access.status).json({ error: access.error });
+  }
+
+  const announcements = db.prepare(`
+    SELECT a.id, a.course_id, a.posted_by, a.raw_text, a.created_at,
+           u.name AS author_name, u.role AS author_role
+    FROM announcements a
+    JOIN users u ON u.id = a.posted_by
+    WHERE a.course_id = ?
+    ORDER BY a.id DESC
+  `).all(courseId);
+
+  res.json({ course: access.course, announcements });
 });
 
+// POST /announcements - save announcement, run rule-based parser, return draft + match
 app.post('/announcements', requireAuth, requireRole('teacher', 'cr'), (req, res) => {
-  res.status(501).json({ error: 'Announcement posting is implemented in Chunk 2.' });
+  const courseId = Number(req.body.course_id || req.body.courseId);
+  const rawText = typeof (req.body.raw_text ?? req.body.rawText) === 'string'
+    ? (req.body.raw_text ?? req.body.rawText).trim()
+    : '';
+
+  if (!Number.isInteger(courseId) || courseId <= 0) {
+    return res.status(400).json({ error: 'A valid course_id is required.' });
+  }
+  if (!rawText) {
+    return res.status(400).json({ error: 'Announcement text cannot be empty.' });
+  }
+
+  const access = canAccessCourse(req.user, courseId);
+  if (access.error) {
+    return res.status(access.status).json({ error: access.error });
+  }
+
+  const info = db
+    .prepare('INSERT INTO announcements (course_id, posted_by, raw_text) VALUES (?, ?, ?)')
+    .run(courseId, req.user.id, rawText);
+
+  const announcement = db.prepare(`
+    SELECT a.id, a.course_id, a.posted_by, a.raw_text, a.created_at,
+           u.name AS author_name, u.role AS author_role
+    FROM announcements a
+    JOIN users u ON u.id = a.posted_by
+    WHERE a.id = ?
+  `).get(Number(info.lastInsertRowid));
+
+  const parsed = parseAnnouncement(rawText, { courseId });
+
+  res.status(201).json({
+    announcement,
+    draft: {
+      type: parsed.type,
+      title: parsed.title,
+      date: parsed.date,
+      time: parsed.time,
+      syllabus: parsed.syllabus,
+      links: parsed.links,
+      isUpdate: parsed.isUpdate,
+      isCancel: parsed.isCancel,
+      isLinkOnly: parsed.isLinkOnly,
+      action: parsed.action
+    },
+    matchedEvent: parsed.matchedEvent || null
+  });
+});
+
+app.get('/events', requireAuth, requireRole('student', 'cr'), (req, res) => {
+  res.json({ events: [] });
 });
 
 if (require.main === module) {

@@ -3,25 +3,92 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Classin - Channel</title>
+  <title>Classin - Course Channel</title>
   <link rel="stylesheet" href="/css/style.css">
 </head>
 <body>
   <header id="topbar" class="topbar"></header>
-  <main class="container">
+  <main class="container stack">
+    <div class="page-header">
+      <div>
+        <div class="course-code" id="channel-code">COURSE</div>
+        <h1 id="channel-title">Course Channel</h1>
+        <p class="subtitle" id="channel-subtitle">Loading channel...</p>
+      </div>
+      <a href="/courses.html" class="btn btn-secondary">All Courses</a>
+    </div>
+
+    <div id="channel-error" class="error-box hidden" role="alert"></div>
+
+    <!-- Paste box: only visible to Teacher and CR -->
+    <section id="paste-section" class="card hidden">
+      <h2>Post Announcement</h2>
+      <p class="subtitle">Paste a class announcement below to extract event details automatically.</p>
+      <div id="paste-error" class="error-box hidden" role="alert"></div>
+      <form id="announcement-form">
+        <div class="form-group">
+          <label for="raw-text">Announcement text</label>
+          <textarea id="raw-text" rows="3" placeholder="e.g. CT-2 will be held on Sunday, 27 Dec at 10:00 AM. Syllabus: Chapter 4 and 5."></textarea>
+        </div>
+        <button type="submit" class="btn btn-primary">Extract &amp; Review</button>
+      </form>
+    </section>
+
+    <!-- Review Card: shown after extracting an announcement -->
+    <section id="review-card" class="card hidden">
+      <h2 id="review-heading">Review Extracted Event</h2>
+      <div id="review-match-banner" class="info-box hidden"></div>
+      <div id="review-error" class="error-box hidden" role="alert"></div>
+      <div id="review-success" class="success-box hidden"></div>
+
+      <form id="review-form" novalidate>
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="review-type">Type</label>
+            <select id="review-type">
+              <option value="">-- Select Type --</option>
+              <option value="CT">CT</option>
+              <option value="Quiz">Quiz</option>
+              <option value="Assignment">Assignment</option>
+              <option value="Resource">Resource</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="review-title">Title *</label>
+            <input type="text" id="review-title" placeholder="e.g. CT-2">
+          </div>
+          <div class="form-group">
+            <label for="review-date">Date *</label>
+            <input type="text" id="review-date" placeholder="e.g. 27 Dec 2026">
+          </div>
+          <div class="form-group">
+            <label for="review-time">Time</label>
+            <input type="text" id="review-time" placeholder="e.g. 10:00 AM">
+          </div>
+          <div class="form-group full-width">
+            <label for="review-syllabus">Syllabus / Notes</label>
+            <input type="text" id="review-syllabus" placeholder="e.g. Chapter 4 and 5">
+          </div>
+          <div class="form-group full-width">
+            <label for="review-links">Links</label>
+            <input type="text" id="review-links" placeholder="e.g. https://example.com/ch4-slides">
+          </div>
+        </div>
+        <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+          <button type="submit" id="review-submit-btn" class="btn btn-primary">Publish</button>
+          <button type="button" id="review-dismiss-btn" class="btn btn-secondary">Dismiss</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Announcement feed -->
     <section class="card">
-      <h1>Course Channel</h1>
-      <p class="subtitle" id="page-status">Loading channel...</p>
+      <h2>Announcement Feed</h2>
+      <div id="announcement-feed" class="feed-list"></div>
     </section>
   </main>
+
   <script src="/js/auth.js"></script>
-  <script>
-    document.addEventListener('DOMContentLoaded', async () => {
-      const user = await initProtectedPage('courses');
-      if (!user) return;
-      document.getElementById('page-status').textContent =
-        `Signed in as ${user.name} (${user.role}). Channel feed and parser will be added in Chunk 2.`;
-    });
-  </script>
+  <script src="/js/channel.js"></script>
 </body>
 </html>

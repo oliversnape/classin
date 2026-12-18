@@ -9,19 +9,17 @@
 <body>
   <header id="topbar" class="topbar"></header>
   <main class="container">
-    <section class="card">
-      <h1>My Courses</h1>
-      <p class="subtitle" id="page-status">Loading your course channels...</p>
-    </section>
+    <div class="page-header">
+      <div>
+        <h1>My Courses</h1>
+        <p class="subtitle" id="courses-subtitle">Open a course channel to view or post announcements.</p>
+      </div>
+    </div>
+
+    <div id="courses-error" class="error-box hidden" role="alert"></div>
+    <div id="courses-list" class="courses-grid"></div>
   </main>
   <script src="/js/auth.js"></script>
-  <script>
-    document.addEventListener('DOMContentLoaded', async () => {
-      const user = await initProtectedPage('courses');
-      if (!user) return;
-      document.getElementById('page-status').textContent =
-        `Signed in as ${user.name} (${user.role}). Course channels will be added in Chunk 2.`;
-    });
-  </script>
+  <script src="/js/courses.js"></script>
 </body>
 </html>
