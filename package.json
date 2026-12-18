@@ -1,0 +1,15 @@
+{
+  "name": "classin",
+  "version": "1.0.0",
+  "description": "Classin turns teacher or CR announcements into dated events on every student's Kanban board.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "seed": "node seed.js",
+    "reset": "node seed.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "express": "^4.21.2"
+  }
+}

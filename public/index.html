@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Classin - Login</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header id="topbar" class="topbar"></header>
+
+  <main class="login-container">
+    <section class="card">
+      <h1>Sign in to Classin</h1>
+      <p class="subtitle">Turn class announcements into tracked student events.</p>
+
+      <div id="login-error" class="error-box hidden" role="alert"></div>
+
+      <form id="login-form" novalidate>
+        <div class="form-group">
+          <label for="email">Email</label>
+          <input type="email" id="email" name="email" placeholder="you@classin.demo" autocomplete="username">
+        </div>
+
+        <div class="form-group">
+          <label for="password">Password</label>
+          <input type="password" id="password" name="password" placeholder="Enter your password" autocomplete="current-password">
+        </div>
+
+        <button type="submit" class="btn btn-primary btn-block">Log in</button>
+      </form>
+
+      <div class="demo-section">
+        <h2>Or pick a demo account</h2>
+        <div class="demo-grid">
+          <button type="button" class="demo-btn" data-email="teacher@classin.demo" data-password="teacher123">
+            <span><strong>Dr. Rahman</strong> <span class="role-tag">Teacher</span></span>
+            <span class="demo-email">teacher@classin.demo</span>
+          </button>
+          <button type="button" class="demo-btn" data-email="cr@classin.demo" data-password="cr123">
+            <span><strong>Nadia Karim</strong> <span class="role-tag">CR</span></span>
+            <span class="demo-email">cr@classin.demo</span>
+          </button>
+          <button type="button" class="demo-btn" data-email="arafat@classin.demo" data-password="student123">
+            <span><strong>Arafat Hasan</strong> <span class="role-tag">Student</span></span>
+            <span class="demo-email">arafat@classin.demo</span>
+          </button>
+          <button type="button" class="demo-btn" data-email="maya@classin.demo" data-password="student123">
+            <span><strong>Maya Chowdhury</strong> <span class="role-tag">Student</span></span>
+            <span class="demo-email">maya@classin.demo</span>
+          </button>
+          <button type="button" class="demo-btn" data-email="tariq@classin.demo" data-password="student123">
+            <span><strong>Tariq Ahmed</strong> <span class="role-tag">Student</span></span>
+            <span class="demo-email">tariq@classin.demo</span>
+          </button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/js/auth.js"></script>
+  <script src="/js/login.js"></script>
+</body>
+</html>

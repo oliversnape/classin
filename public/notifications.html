@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Classin - Notifications</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header id="topbar" class="topbar"></header>
+  <main class="container">
+    <section class="card">
+      <h1>Notifications</h1>
+      <p class="subtitle" id="page-status">Loading notifications...</p>
+    </section>
+  </main>
+  <script src="/js/auth.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', async () => {
+      const user = await initProtectedPage('notifications');
+      if (!user) return;
+      document.getElementById('page-status').textContent =
+        `Signed in as ${user.name} (${user.role}). Notifications will be added in Chunk 3.`;
+    });
+  </script>
+</body>
+</html>
