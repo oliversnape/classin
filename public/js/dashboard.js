@@ -7,6 +7,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (!user) return;
 
   const errorEl = document.getElementById('dashboard-error');
+  const emptyBannerEl = document.getElementById('dashboard-empty');
   const cols = {
     upcoming: document.getElementById('col-upcoming'),
     preparing: document.getElementById('col-preparing'),
@@ -70,6 +71,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function renderBoard() {
+    if (emptyBannerEl) {
+      emptyBannerEl.classList.toggle('hidden', allEvents.length > 0);
+    }
+
     const grouped = { upcoming: [], preparing: [], done: [] };
     for (const ev of allEvents) {
       const bucket = grouped[ev.board_status] ? ev.board_status : 'upcoming';

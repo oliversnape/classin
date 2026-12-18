@@ -236,9 +236,12 @@ textarea:focus {
 
 .demo-btn {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 0.3rem;
   width: 100%;
+  min-height: 44px;
   padding: 0.6rem 0.85rem;
   background: var(--bg);
   border: 1px solid var(--border);
@@ -261,7 +264,7 @@ textarea:focus {
 
 .courses-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr));
   gap: 1rem;
   margin-top: 1rem;
 }
@@ -583,6 +586,7 @@ textarea:focus {
 .notif-message {
   margin: 0 0 0.25rem 0;
   font-weight: 500;
+  overflow-wrap: anywhere;
 }
 
 .notif-time {
@@ -613,5 +617,10 @@ textarea:focus {
 
   .card {
     padding: 1.1rem;
+  }
+
+  .btn-sm {
+    min-height: 38px;
+    padding: 0.4rem 0.7rem;
   }
 }
