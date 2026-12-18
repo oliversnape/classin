@@ -337,6 +337,32 @@ app.get('/courses/:id/announcements', requireAuth, (req, res) => {
   res.json({ course: access.course, announcements, events });
 });
 
+// GET /courses/:id/resources - list resources for a course's enrolled users
+app.get('/courses/:id/resources', requireAuth, (req, res) => {
+  const courseId = Number(req.params.id);
+  if (!Number.isInteger(courseId) || courseId <= 0) {
+    return res.status(400).json({ error: 'Invalid course ID.' });
+  }
+
+  const access = canAccessCourse(req.user, courseId);
+  if (access.error) {
+    return res.status(access.status).json({ error: access.error });
+  }
+
+  const resources = db.prepare(`
+    SELECT r.id, r.course_id, r.event_id, r.uploaded_by, r.title,
+           r.original_name, r.size, r.created_at,
+           u.name AS uploader_name, e.title AS event_title
+    FROM resources r
+    JOIN users u ON u.id = r.uploaded_by
+    LEFT JOIN events e ON e.id = r.event_id
+    WHERE r.course_id = ?
+    ORDER BY r.id DESC
+  `).all(courseId);
+
+  res.json({ course: access.course, resources });
+});
+
 // Middleware to verify course ID and teacher/CR access before accepting file bytes
 function requireCourseUploadAccess(req, res, next) {
   const courseId = Number(req.params.id);
@@ -416,6 +442,11 @@ app.post(
         );
 
       const resource = db.prepare('SELECT * FROM resources WHERE id = ?').get(Number(info.lastInsertRowid));
+      notifyCourseStudents(
+        req.courseId,
+        null,
+        `New resource: ${resource.title} in ${req.course.code}`
+      );
       res.status(201).json({
         resource,
         message: `Uploaded "${resource.title}" (${resource.original_name}).`
@@ -423,6 +454,41 @@ app.post(
     });
   }
 );
+
+// GET /resources/:id/file - download a resource for its course's enrolled users
+app.get('/resources/:id/file', requireAuth, (req, res) => {
+  const resourceId = Number(req.params.id);
+  if (!Number.isInteger(resourceId) || resourceId <= 0) {
+    return res.status(400).json({ error: 'Invalid resource ID.' });
+  }
+
+  const resource = db.prepare('SELECT * FROM resources WHERE id = ?').get(resourceId);
+  if (!resource) {
+    return res.status(404).json({ error: 'Resource not found.' });
+  }
+
+  const access = canAccessCourse(req.user, resource.course_id);
+  if (access.error) {
+    return res.status(access.status).json({ error: access.error });
+  }
+
+  const storedName = path.basename(resource.stored_name);
+  if (storedName !== resource.stored_name) {
+    return res.status(404).json({ error: 'Resource file not found.' });
+  }
+  const filePath = path.join(UPLOADS_DIR, storedName);
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).json({ error: 'Resource file not found.' });
+  }
+
+  return res.download(filePath, resource.original_name, (err) => {
+    if (!err || res.headersSent) return;
+    if (err.code === 'ENOENT') {
+      return res.status(404).json({ error: 'Resource file not found.' });
+    }
+    return res.status(500).json({ error: 'Could not download resource.' });
+  });
+});
 
 // POST /announcements - save announcement, run rule-based parser, return draft + match
 app.post('/announcements', requireAuth, requireRole('teacher', 'cr'), (req, res) => {
@@ -895,7 +961,29 @@ app.get('/events', requireAuth, requireRole('student', 'cr'), (req, res) => {
     ORDER BY e.id DESC
   `).all(req.user.id);
 
-  res.json({ events });
+  const resourcesByEvent = new Map();
+  if (events.length > 0) {
+    const placeholders = events.map(() => '?').join(', ');
+    const resources = db.prepare(`
+      SELECT id, event_id, title, original_name, size
+      FROM resources
+      WHERE event_id IN (${placeholders})
+      ORDER BY id
+    `).all(...events.map((event) => event.id));
+    for (const resource of resources) {
+      if (!resourcesByEvent.has(resource.event_id)) {
+        resourcesByEvent.set(resource.event_id, []);
+      }
+      resourcesByEvent.get(resource.event_id).push(resource);
+    }
+  }
+
+  res.json({
+    events: events.map((event) => ({
+      ...event,
+      resources: resourcesByEvent.get(event.id) || []
+    }))
+  });
 });
 
 // PUT /student-events/:id - move a card between upcoming, preparing, and done

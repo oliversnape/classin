@@ -346,6 +346,28 @@ textarea:focus {
   gap: 0.85rem;
 }
 
+.resource-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.85rem 1rem;
+  background: #fafbfd;
+}
+
+.resource-meta,
+.resource-event {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.resource-event {
+  display: block;
+}
+
 .announcement-item {
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -581,6 +603,24 @@ textarea:focus {
 }
 
 .kanban-card-links a {
+  color: var(--primary);
+}
+
+.kanban-card-resources {
+  font-size: 0.84rem;
+  margin: 0.4rem 0;
+}
+
+.kanban-card-resources ul {
+  margin: 0.25rem 0 0;
+  padding-left: 1.2rem;
+}
+
+.kanban-card-resources li {
+  overflow-wrap: anywhere;
+}
+
+.kanban-card-resources a {
   color: var(--primary);
 }
 

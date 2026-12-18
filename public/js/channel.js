@@ -15,6 +15,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   const subtitleEl = document.getElementById('channel-subtitle');
   const errorEl = document.getElementById('channel-error');
   const feedEl = document.getElementById('announcement-feed');
+  const resourceListEl = document.getElementById('resource-list');
+  const resourcesErrorEl = document.getElementById('resources-error');
 
   const pasteSection = document.getElementById('paste-section');
   const pasteForm = document.getElementById('announcement-form');
@@ -48,6 +50,51 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   let activeReviewState = null;
   let announcementsCache = [];
+
+  function renderResource(resource) {
+    const eventLabel = resource.event_title
+      ? `<span class="resource-event">Linked to ${escapeHtml(resource.event_title)}</span>`
+      : '';
+    return `
+      <article class="resource-item">
+        <div>
+          <strong>${escapeHtml(resource.title)}</strong>
+          <div class="resource-meta">
+            ${escapeHtml(resource.original_name)} &middot; ${formatFileSize(resource.size)}
+            ${eventLabel}
+          </div>
+        </div>
+        <a class="btn btn-secondary btn-sm" href="/resources/${resource.id}/file">Download</a>
+      </article>
+    `;
+  }
+
+  function formatFileSize(size) {
+    if (size < 1024) return `${size} B`;
+    if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+    return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  async function loadResources() {
+    resourcesErrorEl.classList.add('hidden');
+    try {
+      const res = await apiFetch(`/courses/${courseId}/resources`);
+      const data = await res.json();
+      if (!res.ok) {
+        resourcesErrorEl.textContent = data.error || 'Could not load resources.';
+        resourcesErrorEl.classList.remove('hidden');
+        return;
+      }
+
+      const resources = data.resources || [];
+      resourceListEl.innerHTML = resources.length
+        ? resources.map(renderResource).join('')
+        : '<div class="empty-state">No resources have been uploaded for this course yet.</div>';
+    } catch {
+      resourcesErrorEl.textContent = 'Server error while loading resources.';
+      resourcesErrorEl.classList.remove('hidden');
+    }
+  }
 
   // Hide paste box and resource upload controls completely for students
   if (user.role === 'teacher' || user.role === 'cr') {
@@ -239,6 +286,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
       }
 
+      await loadResources();
       announcementsCache = data.announcements || [];
       if (announcementsCache.length === 0) {
         feedEl.innerHTML = '<div class="empty-state">No announcements posted in this channel yet.</div>';
@@ -577,6 +625,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         resourceSuccessEl.textContent = data.message || 'Resource uploaded successfully.';
         resourceSuccessEl.classList.remove('hidden');
         resourceForm.reset();
+        await loadResources();
+        await refreshNotificationBadge();
       } catch {
         resourceErrorEl.textContent = 'Server error while uploading resource.';
         resourceErrorEl.classList.remove('hidden');

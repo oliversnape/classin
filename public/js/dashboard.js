@@ -35,6 +35,19 @@ document.addEventListener('DOMContentLoaded', async () => {
     return `<div class="kanban-card-links"><strong>Links:</strong> ${linksHtml}</div>`;
   }
 
+  function renderResources(resources) {
+    if (!resources || resources.length === 0) return '';
+    const resourceLinks = resources
+      .map((resource) => `
+        <li>
+          <a href="/resources/${resource.id}/file">${escapeHtml(resource.title)}</a>
+          <span>${escapeHtml(resource.original_name)}</span>
+        </li>
+      `)
+      .join('');
+    return `<div class="kanban-card-resources"><strong>Resources:</strong><ul>${resourceLinks}</ul></div>`;
+  }
+
   function renderCard(ev) {
     const isCancelled = ev.event_status === 'cancelled';
     const otherColumns = [
@@ -65,6 +78,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         </div>
         ${ev.syllabus ? `<div class="kanban-card-syllabus"><strong>Syllabus:</strong> ${escapeHtml(ev.syllabus)}</div>` : ''}
         ${renderLinks(ev.links)}
+        ${renderResources(ev.resources)}
         <div class="kanban-move-row">${moveButtonsHtml}</div>
       </article>
     `;
