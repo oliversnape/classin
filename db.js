@@ -19,7 +19,7 @@ function ensureColumn(tableName, columnName, columnDef) {
 }
 
 /**
- * Create all seven Classin tables if they do not already exist.
+ * Create all eight Classin tables if they do not already exist.
  */
 function initSchema() {
   db.exec(`
