@@ -1,5 +1,6 @@
 /**
- * Course Channel page: displays announcements, teacher/CR paste box, and editable review card.
+ * Course Channel page: displays announcements, teacher/CR paste box, inline edit,
+ * teacher-only delete with confirmation, and editable review card.
  */
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -32,9 +33,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   const reviewSyllabus = document.getElementById('review-syllabus');
   const reviewLinks = document.getElementById('review-links');
   const reviewSubmitBtn = document.getElementById('review-submit-btn');
+  const reviewSaveTextBtn = document.getElementById('review-save-text-btn');
   const reviewDismissBtn = document.getElementById('review-dismiss-btn');
 
   let activeReviewState = null;
+  let announcementsCache = [];
 
   // Hide paste box completely for students
   if (user.role === 'teacher' || user.role === 'cr') {
@@ -62,6 +65,138 @@ document.addEventListener('DOMContentLoaded', async () => {
     return;
   }
 
+  function renderAnnouncementItem(a) {
+    const canEdit = user.role === 'teacher' || user.role === 'cr';
+    const canDelete = user.role === 'teacher';
+
+    const editedHtml = a.edited_by && a.editor_name
+      ? `<div class="announcement-edited">Edited by ${escapeHtml(a.editor_name)} &middot; ${escapeHtml(a.edited_at)}</div>`
+      : '';
+
+    const actionsHtml = canEdit || canDelete
+      ? `
+        <div class="announcement-actions">
+          ${canEdit ? `<button type="button" class="btn btn-secondary btn-sm edit-ann-btn" data-id="${a.id}">Edit</button>` : ''}
+          ${canDelete ? `<button type="button" class="btn btn-danger btn-sm delete-ann-btn" data-id="${a.id}">Delete</button>` : ''}
+        </div>
+      `
+      : '';
+
+    return `
+      <article class="announcement-item" data-announcement-id="${a.id}">
+        <div class="announcement-meta">
+          <span>
+            <strong>${escapeHtml(a.author_name)}</strong>
+            <span class="role-tag">${escapeHtml(a.author_role)}</span>
+          </span>
+          <span>${escapeHtml(a.created_at)}</span>
+        </div>
+        <p class="announcement-text">${escapeHtml(a.raw_text)}</p>
+        ${editedHtml}
+        ${actionsHtml}
+        <div class="announcement-slot" id="ann-slot-${a.id}"></div>
+      </article>
+    `;
+  }
+
+  function openEditBox(announcement) {
+    const slot = document.getElementById(`ann-slot-${announcement.id}`);
+    if (!slot) return;
+
+    slot.innerHTML = `
+      <div class="announcement-edit-box">
+        <div class="error-box hidden" id="edit-err-${announcement.id}" role="alert"></div>
+        <textarea rows="3" id="edit-text-${announcement.id}">${escapeHtml(announcement.raw_text)}</textarea>
+        <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+          <button type="button" class="btn btn-primary btn-sm save-edit-btn" data-id="${announcement.id}">Save</button>
+          <button type="button" class="btn btn-secondary btn-sm cancel-edit-btn" data-id="${announcement.id}">Cancel</button>
+        </div>
+      </div>
+    `;
+
+    const errBox = document.getElementById(`edit-err-${announcement.id}`);
+    const textarea = document.getElementById(`edit-text-${announcement.id}`);
+
+    slot.querySelector('.cancel-edit-btn').addEventListener('click', () => {
+      slot.innerHTML = '';
+    });
+
+    slot.querySelector('.save-edit-btn').addEventListener('click', async () => {
+      errBox.classList.add('hidden');
+      const newText = textarea.value.trim();
+      if (!newText) {
+        errBox.textContent = 'Announcement text cannot be empty.';
+        errBox.classList.remove('hidden');
+        return;
+      }
+
+      try {
+        const res = await apiFetch(`/announcements/${announcement.id}`, {
+          method: 'PUT',
+          body: JSON.stringify({ raw_text: newText, preview: true })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          errBox.textContent = data.error || 'Could not parse edited announcement.';
+          errBox.classList.remove('hidden');
+          return;
+        }
+
+        slot.innerHTML = '';
+        openReviewCard(data.announcement, data.draft, data.linkedEvent || data.matchedEvent, {
+          isEdit: true,
+          editedRawText: newText,
+          linkedEvent: data.linkedEvent || null
+        });
+      } catch {
+        errBox.textContent = 'Server error while parsing edited announcement.';
+        errBox.classList.remove('hidden');
+      }
+    });
+  }
+
+  function openDeleteConfirm(announcement) {
+    const slot = document.getElementById(`ann-slot-${announcement.id}`);
+    if (!slot) return;
+
+    slot.innerHTML = `
+      <div class="confirm-delete-box">
+        <span>Delete this announcement?</span>
+        <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+          <button type="button" class="btn btn-danger btn-sm confirm-delete-btn" data-id="${announcement.id}">Delete</button>
+          <button type="button" class="btn btn-secondary btn-sm cancel-delete-btn" data-id="${announcement.id}">Cancel</button>
+        </div>
+      </div>
+    `;
+
+    slot.querySelector('.cancel-delete-btn').addEventListener('click', () => {
+      slot.innerHTML = '';
+    });
+
+    slot.querySelector('.confirm-delete-btn').addEventListener('click', async () => {
+      try {
+        const res = await apiFetch(`/announcements/${announcement.id}`, {
+          method: 'DELETE'
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          errorEl.textContent = data.error || 'Could not delete announcement.';
+          errorEl.classList.remove('hidden');
+          return;
+        }
+
+        if (activeReviewState && activeReviewState.announcementId === announcement.id) {
+          reviewCard.classList.add('hidden');
+          activeReviewState = null;
+        }
+        await loadChannel();
+      } catch {
+        errorEl.textContent = 'Server error while deleting announcement.';
+        errorEl.classList.remove('hidden');
+      }
+    });
+  }
+
   async function loadChannel() {
     errorEl.classList.add('hidden');
     try {
@@ -77,52 +212,58 @@ document.addEventListener('DOMContentLoaded', async () => {
       titleEl.textContent = data.course.name;
       subtitleEl.textContent = `Instructor: ${data.course.teacher_name}`;
 
-      const list = data.announcements || [];
-      if (list.length === 0) {
+      announcementsCache = data.announcements || [];
+      if (announcementsCache.length === 0) {
         feedEl.innerHTML = '<div class="empty-state">No announcements posted in this channel yet.</div>';
         return;
       }
 
-      feedEl.innerHTML = list
-        .map(
-          (a) => `
-            <article class="announcement-item">
-              <div class="announcement-meta">
-                <span>
-                  <strong>${escapeHtml(a.author_name)}</strong>
-                  <span class="role-tag">${escapeHtml(a.author_role)}</span>
-                </span>
-                <span>${escapeHtml(a.created_at)}</span>
-              </div>
-              <p class="announcement-text">${escapeHtml(a.raw_text)}</p>
-            </article>
-          `
-        )
-        .join('');
+      feedEl.innerHTML = announcementsCache.map(renderAnnouncementItem).join('');
+
+      document.querySelectorAll('.edit-ann-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = Number(btn.getAttribute('data-id'));
+          const target = announcementsCache.find((item) => item.id === id);
+          if (target) openEditBox(target);
+        });
+      });
+
+      document.querySelectorAll('.delete-ann-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const id = Number(btn.getAttribute('data-id'));
+          const target = announcementsCache.find((item) => item.id === id);
+          if (target) openDeleteConfirm(target);
+        });
+      });
     } catch {
       errorEl.textContent = 'Server error while loading announcements.';
       errorEl.classList.remove('hidden');
     }
   }
 
-  function openReviewCard(announcement, draft, matchedEvent) {
+  function openReviewCard(announcement, draft, matchedEvent, editOptions = {}) {
     reviewErrorEl.classList.add('hidden');
     reviewSuccessEl.classList.add('hidden');
+
+    const isEdit = Boolean(editOptions.isEdit);
+    const linkedEvent = editOptions.linkedEvent || null;
 
     activeReviewState = {
       announcementId: announcement.id,
       draft,
-      matchedEvent
+      matchedEvent,
+      isEdit,
+      editedRawText: editOptions.editedRawText || announcement.raw_text,
+      linkedEvent
     };
 
     if (matchedEvent) {
-      reviewType.value = matchedEvent.type || draft.type || '';
-      reviewTitle.value = matchedEvent.title || draft.title || '';
+      reviewType.value = draft.type || matchedEvent.type || '';
+      reviewTitle.value = isEdit ? (draft.title || matchedEvent.title || '') : (matchedEvent.title || draft.title || '');
       reviewDate.value = draft.date || matchedEvent.date || '';
       reviewTime.value = draft.time || matchedEvent.time || '';
       reviewSyllabus.value = draft.syllabus || matchedEvent.syllabus || '';
 
-      // Merge existing links with newly parsed link
       const existingLinks = matchedEvent.links ? matchedEvent.links.split(',').map((s) => s.trim()).filter(Boolean) : [];
       if (draft.links && !existingLinks.includes(draft.links)) {
         existingLinks.push(draft.links);
@@ -130,10 +271,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       reviewLinks.value = existingLinks.join(', ');
 
       reviewMatchBanner.classList.remove('hidden');
-      if (draft.isCancel) {
+      if (draft.isCancel && !isEdit) {
         reviewMatchBanner.textContent = `Cancellation detected for existing event "${matchedEvent.title}".`;
         reviewSubmitBtn.textContent = 'Cancel this event';
         reviewSubmitBtn.className = 'btn btn-danger';
+      } else if (linkedEvent) {
+        reviewMatchBanner.textContent = `This announcement already created "${linkedEvent.title}". Review changes to update the announcement and linked event.`;
+        reviewSubmitBtn.textContent = 'Update this event';
+        reviewSubmitBtn.className = 'btn btn-primary';
       } else if (draft.isLinkOnly) {
         reviewMatchBanner.textContent = `Matched "${matchedEvent.title}" by syllabus chapter — attaching link.`;
         reviewSubmitBtn.textContent = 'Update this event';
@@ -143,6 +288,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         reviewSubmitBtn.textContent = 'Update this event';
         reviewSubmitBtn.className = 'btn btn-primary';
       }
+      reviewSaveTextBtn.classList.add('hidden');
     } else {
       reviewType.value = draft.type || '';
       reviewTitle.value = draft.title || '';
@@ -151,7 +297,14 @@ document.addEventListener('DOMContentLoaded', async () => {
       reviewSyllabus.value = draft.syllabus || '';
       reviewLinks.value = draft.links || '';
 
-      reviewMatchBanner.classList.add('hidden');
+      if (isEdit) {
+        reviewMatchBanner.textContent = 'Editing announcement text. Publish a new event from it or save the text change only.';
+        reviewMatchBanner.classList.remove('hidden');
+        reviewSaveTextBtn.classList.remove('hidden');
+      } else {
+        reviewMatchBanner.classList.add('hidden');
+        reviewSaveTextBtn.classList.add('hidden');
+      }
       reviewSubmitBtn.textContent = 'Publish';
       reviewSubmitBtn.className = 'btn btn-primary';
     }
@@ -194,6 +347,34 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
+  // Save edited announcement text only (when no linked event exists)
+  reviewSaveTextBtn.addEventListener('click', async () => {
+    if (!activeReviewState || !activeReviewState.isEdit) return;
+    reviewErrorEl.classList.add('hidden');
+    reviewSuccessEl.classList.add('hidden');
+
+    try {
+      const res = await apiFetch(`/announcements/${activeReviewState.announcementId}`, {
+        method: 'PUT',
+        body: JSON.stringify({ raw_text: activeReviewState.editedRawText })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        reviewErrorEl.textContent = data.error || 'Could not update announcement.';
+        reviewErrorEl.classList.remove('hidden');
+        return;
+      }
+
+      reviewSuccessEl.textContent = data.message || 'Announcement updated.';
+      reviewSuccessEl.classList.remove('hidden');
+      await loadChannel();
+      await refreshNotificationBadge();
+    } catch {
+      reviewErrorEl.textContent = 'Server error while updating announcement.';
+      reviewErrorEl.classList.remove('hidden');
+    }
+  });
+
   reviewForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     reviewErrorEl.classList.add('hidden');
@@ -222,6 +403,60 @@ document.addEventListener('DOMContentLoaded', async () => {
     };
 
     try {
+      // Edit confirmation flow
+      if (activeReviewState.isEdit) {
+        const editRes = await apiFetch(`/announcements/${activeReviewState.announcementId}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            raw_text: activeReviewState.editedRawText,
+            event: activeReviewState.linkedEvent ? payload : undefined
+          })
+        });
+        const editData = await editRes.json();
+        if (!editRes.ok) {
+          reviewErrorEl.textContent = editData.error || 'Could not save announcement edit.';
+          reviewErrorEl.classList.remove('hidden');
+          return;
+        }
+
+        // If the announcement didn't own an event yet, also publish or update the matched event
+        if (!activeReviewState.linkedEvent) {
+          if (activeReviewState.matchedEvent) {
+            const putRes = await apiFetch(`/events/${activeReviewState.matchedEvent.id}`, {
+              method: 'PUT',
+              body: JSON.stringify(payload)
+            });
+            const putData = await putRes.json();
+            if (!putRes.ok) {
+              reviewErrorEl.textContent = putData.error || 'Could not update matched event.';
+              reviewErrorEl.classList.remove('hidden');
+              return;
+            }
+            reviewSuccessEl.textContent = putData.message || 'Announcement and event updated.';
+          } else {
+            const postRes = await apiFetch('/events', {
+              method: 'POST',
+              body: JSON.stringify(payload)
+            });
+            const postData = await postRes.json();
+            if (!postRes.ok) {
+              reviewErrorEl.textContent = postData.error || 'Could not publish event.';
+              reviewErrorEl.classList.remove('hidden');
+              return;
+            }
+            reviewSuccessEl.textContent = postData.message || 'Announcement updated and event published.';
+          }
+        } else {
+          reviewSuccessEl.textContent = editData.message || 'Announcement and linked event updated.';
+        }
+
+        reviewSuccessEl.classList.remove('hidden');
+        await loadChannel();
+        await refreshNotificationBadge();
+        return;
+      }
+
+      // New announcement publish / update / cancel flow
       let res;
       if (activeReviewState.matchedEvent && activeReviewState.draft.isCancel) {
         res = await apiFetch(`/events/${activeReviewState.matchedEvent.id}`, {
@@ -239,12 +474,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
       }
 
-      if (res.status === 404 || res.status === 501) {
-        reviewSuccessEl.textContent = 'Validation passed! Event publishing and updates will be connected in Chunk 3.';
-        reviewSuccessEl.classList.remove('hidden');
-        return;
-      }
-
       const data = await res.json();
       if (!res.ok) {
         reviewErrorEl.textContent = data.error || 'Could not save event.';
@@ -254,6 +483,8 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       reviewSuccessEl.textContent = data.message || 'Event saved successfully.';
       reviewSuccessEl.classList.remove('hidden');
+      await loadChannel();
+      await refreshNotificationBadge();
     } catch {
       reviewErrorEl.textContent = 'Server error while saving event.';
       reviewErrorEl.classList.remove('hidden');

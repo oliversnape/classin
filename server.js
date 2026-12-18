@@ -227,7 +227,24 @@ function canAccessCourse(user, courseId) {
   return { course };
 }
 
-// GET /courses/:id/announcements - announcement feed for a course channel
+/**
+ * Fetch a single announcement with author and editor metadata.
+ */
+function fetchAnnouncementById(id) {
+  return db.prepare(`
+    SELECT a.id, a.course_id, a.posted_by, a.raw_text, a.created_at,
+           a.edited_by, a.edited_at, a.is_deleted,
+           u.name AS author_name, u.role AS author_role,
+           eu.name AS editor_name, eu.role AS editor_role,
+           (SELECT id FROM events WHERE announcement_id = a.id AND status = 'active' LIMIT 1) AS linked_event_id
+    FROM announcements a
+    JOIN users u ON u.id = a.posted_by
+    LEFT JOIN users eu ON eu.id = a.edited_by
+    WHERE a.id = ?
+  `).get(id);
+}
+
+// GET /courses/:id/announcements - announcement feed for a course channel (excludes deleted)
 app.get('/courses/:id/announcements', requireAuth, (req, res) => {
   const courseId = Number(req.params.id);
   if (!Number.isInteger(courseId) || courseId <= 0) {
@@ -241,10 +258,14 @@ app.get('/courses/:id/announcements', requireAuth, (req, res) => {
 
   const announcements = db.prepare(`
     SELECT a.id, a.course_id, a.posted_by, a.raw_text, a.created_at,
-           u.name AS author_name, u.role AS author_role
+           a.edited_by, a.edited_at, a.is_deleted,
+           u.name AS author_name, u.role AS author_role,
+           eu.name AS editor_name, eu.role AS editor_role,
+           (SELECT id FROM events WHERE announcement_id = a.id AND status = 'active' LIMIT 1) AS linked_event_id
     FROM announcements a
     JOIN users u ON u.id = a.posted_by
-    WHERE a.course_id = ?
+    LEFT JOIN users eu ON eu.id = a.edited_by
+    WHERE a.course_id = ? AND a.is_deleted = 0
     ORDER BY a.id DESC
   `).all(courseId);
 
@@ -274,14 +295,7 @@ app.post('/announcements', requireAuth, requireRole('teacher', 'cr'), (req, res)
     .prepare('INSERT INTO announcements (course_id, posted_by, raw_text) VALUES (?, ?, ?)')
     .run(courseId, req.user.id, rawText);
 
-  const announcement = db.prepare(`
-    SELECT a.id, a.course_id, a.posted_by, a.raw_text, a.created_at,
-           u.name AS author_name, u.role AS author_role
-    FROM announcements a
-    JOIN users u ON u.id = a.posted_by
-    WHERE a.id = ?
-  `).get(Number(info.lastInsertRowid));
-
+  const announcement = fetchAnnouncementById(Number(info.lastInsertRowid));
   const parsed = parseAnnouncement(rawText, { courseId });
 
   res.status(201).json({
@@ -299,6 +313,189 @@ app.post('/announcements', requireAuth, requireRole('teacher', 'cr'), (req, res)
       action: parsed.action
     },
     matchedEvent: parsed.matchedEvent || null
+  });
+});
+
+// PUT /announcements/:id - preview re-parsed changes or confirm edit to announcement + linked event
+app.put('/announcements/:id', requireAuth, requireRole('teacher', 'cr'), (req, res) => {
+  const announcementId = Number(req.params.id);
+  if (!Number.isInteger(announcementId) || announcementId <= 0) {
+    return res.status(400).json({ error: 'Invalid announcement ID.' });
+  }
+
+  const existing = fetchAnnouncementById(announcementId);
+  if (!existing || existing.is_deleted) {
+    return res.status(404).json({ error: 'Announcement not found.' });
+  }
+
+  const access = canAccessCourse(req.user, existing.course_id);
+  if (access.error) {
+    return res.status(access.status).json({ error: access.error });
+  }
+
+  const rawText = typeof (req.body.raw_text ?? req.body.rawText) === 'string'
+    ? (req.body.raw_text ?? req.body.rawText).trim()
+    : '';
+  if (!rawText) {
+    return res.status(400).json({ error: 'Announcement text cannot be empty.' });
+  }
+
+  const parsed = parseAnnouncement(rawText, { courseId: existing.course_id });
+  const linkedEvent = db
+    .prepare("SELECT * FROM events WHERE announcement_id = ? AND status = 'active'")
+    .get(announcementId) || null;
+  const matchedEvent = linkedEvent || parsed.matchedEvent || null;
+
+  const draft = {
+    type: parsed.type,
+    title: parsed.title,
+    date: parsed.date,
+    time: parsed.time,
+    syllabus: parsed.syllabus,
+    links: parsed.links,
+    isUpdate: Boolean(linkedEvent) || parsed.isUpdate,
+    isCancel: parsed.isCancel,
+    isLinkOnly: parsed.isLinkOnly,
+    action: linkedEvent ? 'update' : parsed.action
+  };
+
+  // Preview mode: return re-parsed draft and linked/matched event for review card
+  if (req.body.preview === true) {
+    return res.json({
+      announcement: existing,
+      draft,
+      linkedEvent,
+      matchedEvent
+    });
+  }
+
+  // Confirm mode: validate event fields upfront if updating a linked event
+  let nextEventVals = null;
+  if (linkedEvent) {
+    const incoming = req.body.event && typeof req.body.event === 'object' ? req.body.event : null;
+    nextEventVals = {
+      type: incoming
+        ? (typeof incoming.type === 'string' && incoming.type.trim() ? incoming.type.trim() : linkedEvent.type)
+        : (parsed.type || linkedEvent.type),
+      title: incoming
+        ? (typeof incoming.title === 'string' ? incoming.title.trim() : '')
+        : (parsed.title || linkedEvent.title),
+      date: incoming
+        ? (typeof incoming.date === 'string' ? incoming.date.trim() : '')
+        : (parsed.date || linkedEvent.date),
+      time: incoming
+        ? (typeof incoming.time === 'string' ? incoming.time.trim() : '')
+        : (parsed.time || linkedEvent.time),
+      syllabus: incoming
+        ? (typeof incoming.syllabus === 'string' ? incoming.syllabus.trim() : '')
+        : (parsed.syllabus || linkedEvent.syllabus),
+      links: incoming
+        ? (typeof incoming.links === 'string' ? incoming.links.trim() : '')
+        : (parsed.links ? mergeLinks(linkedEvent.links, parsed.links) : linkedEvent.links)
+    };
+
+    if (!nextEventVals.title || !nextEventVals.date) {
+      return res.status(400).json({ error: 'Title and date are required for the linked event.' });
+    }
+  }
+
+  db.prepare(`
+    UPDATE announcements
+    SET raw_text = ?, edited_by = ?, edited_at = datetime('now')
+    WHERE id = ?
+  `).run(rawText, req.user.id, announcementId);
+
+  // Notify course teacher only when edited by CR
+  if (req.user.role === 'cr') {
+    db.prepare(`
+      INSERT INTO notifications (user_id, event_id, course_id, message, is_read)
+      VALUES (?, ?, ?, ?, 0)
+    `).run(
+      access.course.teacher_id,
+      linkedEvent ? linkedEvent.id : null,
+      access.course.id,
+      `${req.user.name} edited an announcement in ${access.course.code}`
+    );
+  }
+
+  let updatedEvent = null;
+  if (linkedEvent && nextEventVals) {
+    const changes = buildEventChanges(linkedEvent, nextEventVals);
+    if (changes.length > 0) {
+      db.prepare(`
+        UPDATE events
+        SET type = ?, title = ?, date = ?, time = ?, syllabus = ?, links = ?
+        WHERE id = ?
+      `).run(
+        nextEventVals.type,
+        nextEventVals.title,
+        nextEventVals.date,
+        nextEventVals.time,
+        nextEventVals.syllabus,
+        nextEventVals.links,
+        linkedEvent.id
+      );
+
+      updatedEvent = db.prepare('SELECT * FROM events WHERE id = ?').get(linkedEvent.id);
+      notifyCourseStudents(
+        access.course.id,
+        linkedEvent.id,
+        `${access.course.code}: ${updatedEvent.title} updated — ${changes.join('; ')}.`
+      );
+    } else {
+      updatedEvent = linkedEvent;
+    }
+  }
+
+  const updatedAnnouncement = fetchAnnouncementById(announcementId);
+  res.json({
+    announcement: updatedAnnouncement,
+    event: updatedEvent,
+    draft,
+    linkedEvent,
+    message: updatedEvent
+      ? `Announcement and linked event "${updatedEvent.title}" updated.`
+      : 'Announcement updated.'
+  });
+});
+
+// DELETE /announcements/:id - teacher-only soft delete + cancel linked event and remove from boards
+app.delete('/announcements/:id', requireAuth, requireRole('teacher'), (req, res) => {
+  const announcementId = Number(req.params.id);
+  if (!Number.isInteger(announcementId) || announcementId <= 0) {
+    return res.status(400).json({ error: 'Invalid announcement ID.' });
+  }
+
+  const existing = fetchAnnouncementById(announcementId);
+  if (!existing || existing.is_deleted) {
+    return res.status(404).json({ error: 'Announcement not found.' });
+  }
+
+  const access = canAccessCourse(req.user, existing.course_id);
+  if (access.error) {
+    return res.status(access.status).json({ error: access.error });
+  }
+
+  db.prepare('UPDATE announcements SET is_deleted = 1 WHERE id = ?').run(announcementId);
+
+  const createdEvents = db
+    .prepare('SELECT * FROM events WHERE announcement_id = ?')
+    .all(announcementId);
+
+  for (const ev of createdEvents) {
+    db.prepare("UPDATE events SET status = 'cancelled' WHERE id = ?").run(ev.id);
+    db.prepare('DELETE FROM student_events WHERE event_id = ?').run(ev.id);
+    notifyCourseStudents(
+      existing.course_id,
+      ev.id,
+      `${access.course.code}: ${ev.title} (${ev.date}) has been cancelled.`
+    );
+  }
+
+  res.json({
+    ok: true,
+    id: announcementId,
+    cancelledEventIds: createdEvents.map((e) => e.id)
   });
 });
 
@@ -323,11 +520,34 @@ function getEnrolledStudentIds(courseId) {
 function notifyCourseStudents(courseId, eventId, message) {
   const studentIds = getEnrolledStudentIds(courseId);
   const insertNotif = db.prepare(
-    'INSERT INTO notifications (user_id, event_id, message, is_read) VALUES (?, ?, ?, 0)'
+    'INSERT INTO notifications (user_id, event_id, course_id, message, is_read) VALUES (?, ?, ?, ?, 0)'
   );
   for (const studentId of studentIds) {
-    insertNotif.run(studentId, eventId, message);
+    insertNotif.run(studentId, eventId, courseId, message);
   }
+}
+
+/**
+ * Describe field-level differences between an existing event and proposed values.
+ */
+function buildEventChanges(existing, nextVals) {
+  const changes = [];
+  if (nextVals.title !== existing.title) {
+    changes.push(`title changed from ${existing.title} to ${nextVals.title}`);
+  }
+  if (nextVals.date !== existing.date) {
+    changes.push(`date changed from ${existing.date} to ${nextVals.date}`);
+  }
+  if (nextVals.time !== existing.time) {
+    changes.push(`time changed from ${existing.time || 'unscheduled'} to ${nextVals.time || 'unscheduled'}`);
+  }
+  if (nextVals.syllabus !== existing.syllabus) {
+    changes.push('syllabus updated');
+  }
+  if (nextVals.links !== existing.links) {
+    changes.push(`link updated (${nextVals.links || 'none'})`);
+  }
+  return changes;
 }
 
 /**
@@ -455,22 +675,7 @@ app.put('/events/:id', requireAuth, requireRole('teacher', 'cr'), (req, res) => 
     return res.status(400).json({ error: 'Title and date are required.' });
   }
 
-  const changes = [];
-  if (title !== existing.title) {
-    changes.push(`title changed from ${existing.title} to ${title}`);
-  }
-  if (date !== existing.date) {
-    changes.push(`date changed from ${existing.date} to ${date}`);
-  }
-  if (time !== existing.time) {
-    changes.push(`time changed from ${existing.time || 'unscheduled'} to ${time || 'unscheduled'}`);
-  }
-  if (syllabus !== existing.syllabus) {
-    changes.push('syllabus updated');
-  }
-  if (links !== existing.links) {
-    changes.push(`link added (${links})`);
-  }
+  const changes = buildEventChanges(existing, { type, title, date, time, syllabus, links });
 
   db.prepare(`
     UPDATE events
@@ -570,7 +775,8 @@ app.put('/student-events/:id', requireAuth, requireRole('student', 'cr'), (req, 
 app.get('/notifications', requireAuth, (req, res) => {
   const notifications = db.prepare(`
     SELECT n.id, n.user_id, n.event_id, n.message, n.is_read, n.created_at,
-           e.title AS event_title, e.status AS event_status, e.course_id
+           e.title AS event_title, e.status AS event_status,
+           COALESCE(n.course_id, e.course_id) AS course_id
     FROM notifications n
     LEFT JOIN events e ON e.id = n.event_id
     WHERE n.user_id = ?

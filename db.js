@@ -8,6 +8,17 @@ const db = new DatabaseSync(DB_PATH);
 db.exec('PRAGMA foreign_keys = ON;');
 
 /**
+ * Add a column to an existing table if it does not exist yet.
+ */
+function ensureColumn(tableName, columnName, columnDef) {
+  const cols = db.prepare(`PRAGMA table_info(${tableName})`).all();
+  const exists = cols.some((c) => c.name === columnName);
+  if (!exists) {
+    db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${columnDef};`);
+  }
+}
+
+/**
  * Create all seven Classin tables if they do not already exist.
  */
 function initSchema() {
@@ -42,8 +53,12 @@ function initSchema() {
       posted_by INTEGER NOT NULL,
       raw_text TEXT NOT NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      edited_by INTEGER,
+      edited_at TEXT,
+      is_deleted INTEGER NOT NULL DEFAULT 0,
       FOREIGN KEY (course_id) REFERENCES courses(id),
-      FOREIGN KEY (posted_by) REFERENCES users(id)
+      FOREIGN KEY (posted_by) REFERENCES users(id),
+      FOREIGN KEY (edited_by) REFERENCES users(id)
     );
 
     CREATE TABLE IF NOT EXISTS events (
@@ -74,13 +89,21 @@ function initSchema() {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       user_id INTEGER NOT NULL,
       event_id INTEGER,
+      course_id INTEGER,
       message TEXT NOT NULL,
       is_read INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       FOREIGN KEY (user_id) REFERENCES users(id),
-      FOREIGN KEY (event_id) REFERENCES events(id)
+      FOREIGN KEY (event_id) REFERENCES events(id),
+      FOREIGN KEY (course_id) REFERENCES courses(id)
     );
   `);
+
+  // Ensure new columns exist if upgrading an older classin.db file
+  ensureColumn('announcements', 'edited_by', 'INTEGER REFERENCES users(id)');
+  ensureColumn('announcements', 'edited_at', 'TEXT');
+  ensureColumn('announcements', 'is_deleted', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn('notifications', 'course_id', 'INTEGER REFERENCES courses(id)');
 }
 
 initSchema();

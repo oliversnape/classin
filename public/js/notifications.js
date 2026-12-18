@@ -1,5 +1,6 @@
 /**
- * Notifications page: lists alerts and allows marking notifications as read.
+ * Notifications page: lists alerts, opens linked course channels on click,
+ * and allows marking notifications as read.
  */
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -27,11 +28,15 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       listEl.innerHTML = items
-        .map(
-          (n) => `
+        .map((n) => {
+          const msgHtml = n.course_id
+            ? `<a href="/channel.html?courseId=${n.course_id}" class="notif-link notif-open" data-id="${n.id}" data-course-id="${n.course_id}" data-unread="${n.is_read ? '0' : '1'}">${escapeHtml(n.message)}</a>`
+            : escapeHtml(n.message);
+
+          return `
             <article class="notif-item ${n.is_read ? '' : 'notif-unread'}">
               <div>
-                <p class="notif-message">${escapeHtml(n.message)}</p>
+                <p class="notif-message">${msgHtml}</p>
                 <div class="notif-time">${escapeHtml(n.created_at)} &middot; ${n.is_read ? 'Read' : 'Unread'}</div>
               </div>
               ${
@@ -40,9 +45,26 @@ document.addEventListener('DOMContentLoaded', async () => {
                   : `<button type="button" class="btn btn-secondary btn-sm mark-read-btn" data-id="${n.id}">Mark as read</button>`
               }
             </article>
-          `
-        )
+          `;
+        })
         .join('');
+
+      document.querySelectorAll('.notif-open').forEach((link) => {
+        link.addEventListener('click', async (e) => {
+          const id = Number(link.getAttribute('data-id'));
+          const courseId = Number(link.getAttribute('data-course-id'));
+          const isUnread = link.getAttribute('data-unread') === '1';
+          if (isUnread && id) {
+            e.preventDefault();
+            try {
+              await apiFetch(`/notifications/${id}`, { method: 'PUT' });
+            } catch {
+              // Navigate even if mark-read fails
+            }
+            window.location.href = `/channel.html?courseId=${courseId}`;
+          }
+        });
+      });
 
       document.querySelectorAll('.mark-read-btn').forEach((btn) => {
         btn.addEventListener('click', async () => {
