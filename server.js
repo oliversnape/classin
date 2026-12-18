@@ -1,12 +1,70 @@
+const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const express = require('express');
 const bcrypt = require('bcryptjs');
+const multer = require('multer');
 const { db } = require('./db');
 const { parseAnnouncement } = require('./parser');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+const UPLOADS_DIR = path.join(__dirname, 'uploads');
+const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // 10 MB
+
+fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+
+// Configure Multer disk storage with random filenames so collisions never happen
+const resourceUpload = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => cb(null, UPLOADS_DIR),
+    filename: (req, file, cb) => {
+      cb(null, `${crypto.randomBytes(16).toString('hex')}.pdf`);
+    }
+  }),
+  limits: { fileSize: MAX_UPLOAD_BYTES },
+  fileFilter: (req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (file.mimetype !== 'application/pdf' || ext !== '.pdf') {
+      const err = new Error('Only PDF files (.pdf) are allowed.');
+      err.statusCode = 400;
+      return cb(err);
+    }
+    cb(null, true);
+  }
+});
+
+/**
+ * Verify a file on disk actually starts with the PDF magic header (%PDF-).
+ */
+function isRealPdfFile(filePath) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, 'r');
+    const buf = Buffer.alloc(5);
+    const bytesRead = fs.readSync(fd, buf, 0, 5, 0);
+    return bytesRead === 5 && buf.toString('ascii') === '%PDF-';
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) {
+      fs.closeSync(fd);
+    }
+  }
+}
+
+/**
+ * Safely delete an uploaded file when server-side validation fails.
+ */
+function removeUploadedFile(file) {
+  if (file && file.path && fs.existsSync(file.path)) {
+    try {
+      fs.unlinkSync(file.path);
+    } catch {
+      // Ignore cleanup failures
+    }
+  }
+}
 
 // In-memory session store: token -> { id, name, email, role }
 const sessions = new Map();
@@ -269,8 +327,102 @@ app.get('/courses/:id/announcements', requireAuth, (req, res) => {
     ORDER BY a.id DESC
   `).all(courseId);
 
-  res.json({ course: access.course, announcements });
+  const events = db.prepare(`
+    SELECT id, title, date, time, type, status
+    FROM events
+    WHERE course_id = ? AND status = 'active'
+    ORDER BY id DESC
+  `).all(courseId);
+
+  res.json({ course: access.course, announcements, events });
 });
+
+// Middleware to verify course ID and teacher/CR access before accepting file bytes
+function requireCourseUploadAccess(req, res, next) {
+  const courseId = Number(req.params.id);
+  if (!Number.isInteger(courseId) || courseId <= 0) {
+    return res.status(400).json({ error: 'Invalid course ID.' });
+  }
+  const access = canAccessCourse(req.user, courseId);
+  if (access.error) {
+    return res.status(access.status).json({ error: access.error });
+  }
+  req.courseId = courseId;
+  req.course = access.course;
+  next();
+}
+
+// POST /courses/:id/resources - upload a real PDF (<= 10 MB) for a course, teacher or CR only
+app.post(
+  '/courses/:id/resources',
+  requireAuth,
+  requireRole('teacher', 'cr'),
+  requireCourseUploadAccess,
+  (req, res) => {
+    resourceUpload.single('file')(req, res, (err) => {
+      if (err) {
+        if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+          return res.status(400).json({ error: 'File is too large. Maximum allowed size is 10 MB.' });
+        }
+        return res.status(err.statusCode || 400).json({ error: err.message || 'File upload failed.' });
+      }
+
+      if (!req.file) {
+        return res.status(400).json({ error: 'Please choose a PDF file to upload.' });
+      }
+
+      // Check the file's real magic bytes, not just extension or MIME header
+      if (!isRealPdfFile(req.file.path)) {
+        removeUploadedFile(req.file);
+        return res.status(400).json({ error: 'Invalid file content: only real PDF files are allowed.' });
+      }
+
+      const title = typeof req.body.title === 'string' ? req.body.title.trim() : '';
+      if (!title) {
+        removeUploadedFile(req.file);
+        return res.status(400).json({ error: 'Resource title is required.' });
+      }
+
+      let eventId = null;
+      if (req.body.event_id !== undefined && req.body.event_id !== null && String(req.body.event_id).trim() !== '') {
+        const parsedEventId = Number(req.body.event_id);
+        if (!Number.isInteger(parsedEventId) || parsedEventId <= 0) {
+          removeUploadedFile(req.file);
+          return res.status(400).json({ error: 'Invalid event selection.' });
+        }
+        const eventRow = db
+          .prepare("SELECT id FROM events WHERE id = ? AND course_id = ? AND status = 'active'")
+          .get(parsedEventId, req.courseId);
+        if (!eventRow) {
+          removeUploadedFile(req.file);
+          return res.status(400).json({ error: 'Selected event does not belong to this course.' });
+        }
+        eventId = parsedEventId;
+      }
+
+      const info = db
+        .prepare(`
+          INSERT INTO resources (course_id, event_id, uploaded_by, title, original_name, stored_name, size)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(
+          req.courseId,
+          eventId,
+          req.user.id,
+          title,
+          req.file.originalname,
+          req.file.filename,
+          req.file.size
+        );
+
+      const resource = db.prepare('SELECT * FROM resources WHERE id = ?').get(Number(info.lastInsertRowid));
+      res.status(201).json({
+        resource,
+        message: `Uploaded "${resource.title}" (${resource.original_name}).`
+      });
+    });
+  }
+);
 
 // POST /announcements - save announcement, run rule-based parser, return draft + match
 app.post('/announcements', requireAuth, requireRole('teacher', 'cr'), (req, res) => {

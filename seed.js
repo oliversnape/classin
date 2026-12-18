@@ -1,5 +1,23 @@
+const fs = require('fs');
+const path = require('path');
 const bcrypt = require('bcryptjs');
 const { db, initSchema } = require('./db');
+
+/**
+ * Remove uploaded files from uploads/ while keeping the .gitkeep placeholder.
+ */
+function clearUploadsFolder() {
+  const uploadsDir = path.join(__dirname, 'uploads');
+  if (!fs.existsSync(uploadsDir)) return;
+
+  for (const entry of fs.readdirSync(uploadsDir)) {
+    if (entry === '.gitkeep') continue;
+    const fullPath = path.join(uploadsDir, entry);
+    if (fs.statSync(fullPath).isFile()) {
+      fs.unlinkSync(fullPath);
+    }
+  }
+}
 
 /**
  * Reset all tables and insert demo accounts, courses, and enrollments.
@@ -9,6 +27,7 @@ function seed() {
 
   // Clear tables in reverse foreign-key dependency order
   db.exec(`
+    DELETE FROM resources;
     DELETE FROM notifications;
     DELETE FROM student_events;
     DELETE FROM events;
@@ -18,6 +37,8 @@ function seed() {
     DELETE FROM users;
     DELETE FROM sqlite_sequence;
   `);
+
+  clearUploadsFolder();
 
   const demoUsers = [
     { name: 'Dr. Rahman', email: 'teacher@classin.demo', role: 'teacher', password: 'teacher123' },

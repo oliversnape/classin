@@ -147,6 +147,7 @@ label {
 input[type="email"],
 input[type="password"],
 input[type="text"],
+input[type="file"],
 select,
 textarea {
   width: 100%;

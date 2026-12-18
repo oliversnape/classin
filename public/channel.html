@@ -15,10 +15,43 @@
         <h1 id="channel-title">Course Channel</h1>
         <p class="subtitle" id="channel-subtitle">Loading channel...</p>
       </div>
-      <a href="/courses.html" class="btn btn-secondary">All Courses</a>
+      <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+        <button type="button" id="toggle-upload-btn" class="btn btn-primary hidden">Upload resource</button>
+        <a href="/courses.html" class="btn btn-secondary">All Courses</a>
+      </div>
     </div>
 
     <div id="channel-error" class="error-box hidden" role="alert"></div>
+
+    <!-- Resource upload form: only visible to Teacher and CR -->
+    <section id="resource-upload-section" class="card hidden">
+      <h2>Upload PDF Resource</h2>
+      <p class="subtitle">Upload a PDF file (up to 10 MB) for this course.</p>
+      <div id="resource-error" class="error-box hidden" role="alert"></div>
+      <div id="resource-success" class="success-box hidden"></div>
+      <form id="resource-form" novalidate>
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="resource-title">Title *</label>
+            <input type="text" id="resource-title" placeholder="e.g. Chapter 4 Lecture Slides">
+          </div>
+          <div class="form-group">
+            <label for="resource-event">Event (optional)</label>
+            <select id="resource-event">
+              <option value="">None (general course resource)</option>
+            </select>
+          </div>
+          <div class="form-group full-width">
+            <label for="resource-file">PDF File *</label>
+            <input type="file" id="resource-file" accept=".pdf,application/pdf">
+          </div>
+        </div>
+        <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+          <button type="submit" class="btn btn-primary">Upload PDF</button>
+          <button type="button" id="cancel-upload-btn" class="btn btn-secondary">Cancel</button>
+        </div>
+      </form>
+    </section>
 
     <!-- Paste box: only visible to Teacher and CR -->
     <section id="paste-section" class="card hidden">

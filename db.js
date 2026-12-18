@@ -97,6 +97,21 @@ function initSchema() {
       FOREIGN KEY (event_id) REFERENCES events(id),
       FOREIGN KEY (course_id) REFERENCES courses(id)
     );
+
+    CREATE TABLE IF NOT EXISTS resources (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      course_id INTEGER NOT NULL,
+      event_id INTEGER,
+      uploaded_by INTEGER NOT NULL,
+      title TEXT NOT NULL,
+      original_name TEXT NOT NULL,
+      stored_name TEXT NOT NULL UNIQUE,
+      size INTEGER NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (course_id) REFERENCES courses(id),
+      FOREIGN KEY (event_id) REFERENCES events(id),
+      FOREIGN KEY (uploaded_by) REFERENCES users(id)
+    );
   `);
 
   // Ensure new columns exist if upgrading an older classin.db file

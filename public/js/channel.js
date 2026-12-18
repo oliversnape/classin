@@ -36,14 +36,27 @@ document.addEventListener('DOMContentLoaded', async () => {
   const reviewSaveTextBtn = document.getElementById('review-save-text-btn');
   const reviewDismissBtn = document.getElementById('review-dismiss-btn');
 
+  const toggleUploadBtn = document.getElementById('toggle-upload-btn');
+  const resourceSection = document.getElementById('resource-upload-section');
+  const resourceForm = document.getElementById('resource-form');
+  const resourceTitleInput = document.getElementById('resource-title');
+  const resourceEventSelect = document.getElementById('resource-event');
+  const resourceFileInput = document.getElementById('resource-file');
+  const resourceErrorEl = document.getElementById('resource-error');
+  const resourceSuccessEl = document.getElementById('resource-success');
+  const cancelUploadBtn = document.getElementById('cancel-upload-btn');
+
   let activeReviewState = null;
   let announcementsCache = [];
 
-  // Hide paste box completely for students
+  // Hide paste box and resource upload controls completely for students
   if (user.role === 'teacher' || user.role === 'cr') {
     pasteSection.classList.remove('hidden');
+    toggleUploadBtn.classList.remove('hidden');
   } else {
     pasteSection.remove();
+    toggleUploadBtn.remove();
+    resourceSection.remove();
   }
 
   // Fallback to user's first course if ?courseId is missing
@@ -211,6 +224,20 @@ document.addEventListener('DOMContentLoaded', async () => {
       codeEl.textContent = data.course.code;
       titleEl.textContent = data.course.name;
       subtitleEl.textContent = `Instructor: ${data.course.teacher_name}`;
+
+      // Populate optional event dropdown for resource uploads
+      if (resourceEventSelect) {
+        const previousVal = resourceEventSelect.value;
+        const events = data.events || [];
+        resourceEventSelect.innerHTML =
+          '<option value="">None (general course resource)</option>' +
+          events
+            .map((ev) => `<option value="${ev.id}">${escapeHtml(ev.title)} (${escapeHtml(ev.date)})</option>`)
+            .join('');
+        if (previousVal) {
+          resourceEventSelect.value = previousVal;
+        }
+      }
 
       announcementsCache = data.announcements || [];
       if (announcementsCache.length === 0) {
@@ -495,6 +522,67 @@ document.addEventListener('DOMContentLoaded', async () => {
     reviewCard.classList.add('hidden');
     activeReviewState = null;
   });
+
+  if (toggleUploadBtn && resourceSection && resourceForm) {
+    toggleUploadBtn.addEventListener('click', () => {
+      resourceErrorEl.classList.add('hidden');
+      resourceSuccessEl.classList.add('hidden');
+      resourceSection.classList.toggle('hidden');
+    });
+
+    cancelUploadBtn.addEventListener('click', () => {
+      resourceSection.classList.add('hidden');
+      resourceErrorEl.classList.add('hidden');
+      resourceSuccessEl.classList.add('hidden');
+    });
+
+    resourceForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      resourceErrorEl.classList.add('hidden');
+      resourceSuccessEl.classList.add('hidden');
+
+      const title = resourceTitleInput.value.trim();
+      const file = resourceFileInput.files && resourceFileInput.files[0];
+
+      if (!title) {
+        resourceErrorEl.textContent = 'Please enter a resource title.';
+        resourceErrorEl.classList.remove('hidden');
+        return;
+      }
+      if (!file) {
+        resourceErrorEl.textContent = 'Please select a PDF file to upload.';
+        resourceErrorEl.classList.remove('hidden');
+        return;
+      }
+
+      const formData = new FormData();
+      formData.append('title', title);
+      if (resourceEventSelect.value) {
+        formData.append('event_id', resourceEventSelect.value);
+      }
+      formData.append('file', file);
+
+      try {
+        const res = await apiFetch(`/courses/${courseId}/resources`, {
+          method: 'POST',
+          body: formData
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          resourceErrorEl.textContent = data.error || 'Upload failed.';
+          resourceErrorEl.classList.remove('hidden');
+          return;
+        }
+
+        resourceSuccessEl.textContent = data.message || 'Resource uploaded successfully.';
+        resourceSuccessEl.classList.remove('hidden');
+        resourceForm.reset();
+      } catch {
+        resourceErrorEl.textContent = 'Server error while uploading resource.';
+        resourceErrorEl.classList.remove('hidden');
+      }
+    });
+  }
 
   await loadChannel();
 });

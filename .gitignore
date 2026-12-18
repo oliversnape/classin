@@ -2,3 +2,5 @@ node_modules/
 *.db
 .env
 project details.pdf
+uploads/*
+!uploads/.gitkeep
