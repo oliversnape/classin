@@ -368,6 +368,21 @@ textarea:focus {
   display: block;
 }
 
+.resource-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.resource-delete-slot {
+  flex: 1 0 100%;
+}
+
+.resource-delete-error {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
 .announcement-item {
   border: 1px solid var(--border);
   border-radius: 8px;

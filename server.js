@@ -490,6 +490,52 @@ app.get('/resources/:id/file', requireAuth, (req, res) => {
   });
 });
 
+// DELETE /resources/:id - allow the course teacher or the CR who uploaded it
+app.delete('/resources/:id', requireAuth, (req, res) => {
+  const resourceId = Number(req.params.id);
+  if (!Number.isInteger(resourceId) || resourceId <= 0) {
+    return res.status(400).json({ error: 'Invalid resource ID.' });
+  }
+
+  const resource = db.prepare(`
+    SELECT r.*, c.teacher_id
+    FROM resources r
+    JOIN courses c ON c.id = r.course_id
+    WHERE r.id = ?
+  `).get(resourceId);
+  if (!resource) {
+    return res.status(404).json({ error: 'Resource not found.' });
+  }
+
+  const access = canAccessCourse(req.user, resource.course_id);
+  if (access.error) {
+    return res.status(access.status).json({ error: access.error });
+  }
+  if (req.user.role === 'cr' && resource.uploaded_by !== req.user.id) {
+    return res.status(403).json({ error: 'CRs can delete only resources they uploaded.' });
+  }
+  if (req.user.role !== 'teacher' && req.user.role !== 'cr') {
+    return res.status(403).json({ error: 'Forbidden: you cannot delete resources.' });
+  }
+
+  const storedName = path.basename(resource.stored_name);
+  if (storedName !== resource.stored_name) {
+    return res.status(500).json({ error: 'Resource file path is invalid.' });
+  }
+
+  try {
+    fs.unlinkSync(path.join(UPLOADS_DIR, storedName));
+  } catch (err) {
+    if (err.code !== 'ENOENT') {
+      console.error('Could not delete resource file:', err);
+      return res.status(500).json({ error: 'Could not delete resource file.' });
+    }
+  }
+
+  db.prepare('DELETE FROM resources WHERE id = ?').run(resourceId);
+  return res.json({ ok: true, message: 'Resource deleted.' });
+});
+
 // POST /announcements - save announcement, run rule-based parser, return draft + match
 app.post('/announcements', requireAuth, requireRole('teacher', 'cr'), (req, res) => {
   const courseId = Number(req.body.course_id || req.body.courseId);

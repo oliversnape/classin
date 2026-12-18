@@ -50,11 +50,20 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   let activeReviewState = null;
   let announcementsCache = [];
+  let resourceCache = [];
 
   function renderResource(resource) {
     const eventLabel = resource.event_title
       ? `<span class="resource-event">Linked to ${escapeHtml(resource.event_title)}</span>`
       : '';
+    const canDelete = user.role === 'teacher' ||
+      (user.role === 'cr' && Number(resource.uploaded_by) === Number(user.id));
+    const actions = `
+      <div class="resource-actions">
+        <a class="btn btn-secondary btn-sm" href="/resources/${resource.id}/file">Download</a>
+        ${canDelete ? `<button type="button" class="btn btn-danger btn-sm delete-resource-btn" data-id="${resource.id}">Delete</button>` : ''}
+      </div>
+    `;
     return `
       <article class="resource-item">
         <div>
@@ -64,9 +73,52 @@ document.addEventListener('DOMContentLoaded', async () => {
             ${eventLabel}
           </div>
         </div>
-        <a class="btn btn-secondary btn-sm" href="/resources/${resource.id}/file">Download</a>
+        ${actions}
+        <div class="resource-delete-slot" id="resource-slot-${resource.id}"></div>
       </article>
     `;
+  }
+
+  function openResourceDeleteConfirm(resource) {
+    const slot = document.getElementById(`resource-slot-${resource.id}`);
+    if (!slot) return;
+
+    slot.innerHTML = `
+      <div class="confirm-delete-box">
+        <span>Delete this resource?</span>
+        <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+          <button type="button" class="btn btn-danger btn-sm confirm-resource-delete-btn">Delete</button>
+          <button type="button" class="btn btn-secondary btn-sm cancel-resource-delete-btn">Cancel</button>
+        </div>
+        <div class="error-box hidden resource-delete-error" role="alert"></div>
+      </div>
+    `;
+
+    const errorEl = slot.querySelector('.resource-delete-error');
+    const confirmButton = slot.querySelector('.confirm-resource-delete-btn');
+    slot.querySelector('.cancel-resource-delete-btn').addEventListener('click', () => {
+      slot.innerHTML = '';
+    });
+
+    confirmButton.addEventListener('click', async () => {
+      confirmButton.disabled = true;
+      errorEl.classList.add('hidden');
+      try {
+        const res = await apiFetch(`/resources/${resource.id}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (!res.ok) {
+          errorEl.textContent = data.error || 'Could not delete resource.';
+          errorEl.classList.remove('hidden');
+          confirmButton.disabled = false;
+          return;
+        }
+        await loadResources();
+      } catch {
+        errorEl.textContent = 'Server error while deleting resource.';
+        errorEl.classList.remove('hidden');
+        confirmButton.disabled = false;
+      }
+    });
   }
 
   function formatFileSize(size) {
@@ -87,9 +139,17 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
 
       const resources = data.resources || [];
+      resourceCache = resources;
       resourceListEl.innerHTML = resources.length
         ? resources.map(renderResource).join('')
         : '<div class="empty-state">No resources have been uploaded for this course yet.</div>';
+      resourceListEl.querySelectorAll('.delete-resource-btn').forEach((button) => {
+        button.addEventListener('click', () => {
+          const resourceId = Number(button.getAttribute('data-id'));
+          const resource = resourceCache.find((item) => Number(item.id) === resourceId);
+          if (resource) openResourceDeleteConfirm(resource);
+        });
+      });
     } catch {
       resourcesErrorEl.textContent = 'Server error while loading resources.';
       resourcesErrorEl.classList.remove('hidden');
